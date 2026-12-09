@@ -7,6 +7,7 @@ Dashboard LanDesk: semua PC dalam satu layar (gaya aplikasi pemantau warnet / la
 * PC dikenali lewat ID, jadi IP yang berubah (DHCP) diperbarui otomatis dari hasil pencarian.
 """
 import concurrent.futures
+import ipaddress
 import io
 import queue
 import time
@@ -155,7 +156,8 @@ class Dashboard:
         bar = ttk.Frame(t)
         bar.pack(fill="x", pady=(10, 6))
         ttk.Button(bar, text="+ Tambah PC", command=self.add_dialog).pack(side="left")
-        ttk.Button(bar, text="Cari di LAN", command=self.discover_now).pack(side="left", padx=6)
+        ttk.Button(bar, text="Cari di LAN", command=self.discover_now).pack(side="left", padx=(6, 0))
+        ttk.Button(bar, text="Jaringan...", command=self.networks_dialog).pack(side="left", padx=6)
         self.count_var = tk.StringVar(value="")
         ttk.Label(bar, textvariable=self.count_var, foreground=MUTED).pack(side="left", padx=6)
         self.filter_var = tk.StringVar()
@@ -254,6 +256,10 @@ class Dashboard:
                 ("Butuh password", "#3a3324")
         elif st.get("pw_bad"):
             kind, text, ph = "error", "Password salah - klik kanan > Ubah password", ("Password salah", "#4a2626")
+        elif not online and not dev.get("ip"):
+            # kartu tanpa IP (ditambahkan lewat ID di versi lama): hanya bisa ketemu lewat pencarian
+            kind, text, ph = ("offline", "Tidak ditemukan - tambahkan subnetnya lewat \"Jaringan...\"",
+                              ("Tidak ditemukan", "#262a33"))
         elif not online:
             seen = max(st.get("last_ok", 0), self.found.get(dev.get("id") or "", {}).get("last_seen", 0),
                        dev.get("last_seen", 0), dev.get("last_connected", 0), dev.get("added", 0))
@@ -434,7 +440,10 @@ class Dashboard:
         def work():
             try:
                 if kind[0] == "id":
-                    info = next((d for d in remote.discover() if d.get("id") == kind[1]), None) or {"id": kind[1]}
+                    info = next((d for d in remote.discover() if d.get("id") == kind[1]), None)
+                    if not info:
+                        self.q.put(("error", remote.NOT_FOUND_MSG))
+                        return
                     host, port = info.get("ip"), info.get("port", 8765)
                 else:
                     host, port = kind[1], kind[2]
@@ -512,10 +521,48 @@ class Dashboard:
         except tk.TclError:
             return False
 
+    def _scan_networks(self):
+        """Subnet /24 dari IP PC tersimpan + jaringan yang diisi manual (dicari dengan probe unicast)."""
+        nets = []
+        for dev in self.devices.values():
+            ip = dev.get("ip")
+            if ip:
+                try:
+                    nets.append(str(ipaddress.ip_network(f"{ip}/24", strict=False)))
+                except ValueError:
+                    pass
+        try:
+            nets += remote.parse_networks(self.conf.get("scan_networks", []))
+        except ValueError:
+            pass
+        return list(dict.fromkeys(nets))
+
+    def networks_dialog(self):
+        cur = ", ".join(self.conf.get("scan_networks", []))
+        while True:
+            res = self._form("Jaringan lain", [(
+                "Jaringan/subnet lain yang ikut dicari, pisahkan dengan koma.\n"
+                "Contoh: 192.168.100.0/24, 10.10.5.*\n"
+                "(Subnet PC yang sudah tersimpan otomatis ikut dicari.)", cur, False)])
+            if res is None:
+                return
+            cur = res["values"][0]
+            try:
+                nets = remote.parse_networks(cur)
+            except ValueError as e:
+                messagebox.showwarning("LanDesk", str(e))
+                continue
+            break
+        self.conf["scan_networks"] = nets
+        self._save()
+        self.app.log_var.set("Mencari di " + (", ".join(nets) if nets else "LAN lokal") + "...")
+        self.discover_now()
+
     def discover_now(self):
         if self._discovering:
             return
         self._discovering = True
+        remote.set_extra_networks(self._scan_networks())
 
         def work():
             try:
@@ -643,7 +690,7 @@ class Dashboard:
                     self._save()
                     dirty = True
                     self._thumb_tick(reschedule=False)
-                    self.app.log_var.set(f"{dev.get('alias') or dev.get('name') or dev.get('ip')} ditambahkan")
+                    self.app.log_var.set(f"{self._display_name(dev)} ditambahkan")
                 elif kind == "error":
                     messagebox.showerror("LanDesk", item[1])
         except queue.Empty:

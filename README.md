@@ -45,7 +45,7 @@ clipboard sync and auto-update. No cloud, no relay server.*
 |---|---|
 | 🖥️ **Dashboard** | Semua PC dalam satu layar dengan **pratinjau layar live**: PC tersimpan, ditambahkan manual, atau ditemukan otomatis di LAN. Status online/offline, ganti nama kartu ("PC-01", "Kasir"), filter, dan IP DHCP yang berubah dikenali otomatis lewat ID. |
 | 🔑 **ID + password** | ID 9 digit permanen per komputer (seperti RustDesk). Password bisa diganti atau dibuat acak. Opsi *pakai password ini untuk semua PC baru*. |
-| 🔍 **Pencarian otomatis** | LanDesk lain di LAN langsung muncul. Bisa juga konek pakai ID atau alamat IP. |
+| 🔍 **Pencarian otomatis** | LanDesk lain di LAN langsung muncul, termasuk dari subnet lain (mis. 192.168.100.x lewat router): cukup konek sekali pakai IP, atau isi subnetnya di tombol **Jaringan...**. Bisa juga konek pakai ID atau alamat IP. |
 | 🪟 **Viewer** | Jendela sendiri (Edge/Chrome mode aplikasi). Pilih monitor (atau gabungan semua monitor), kualitas, FPS, skala, fullscreen dengan Keyboard Lock (Alt+Tab, Win, Esc ikut terkirim), dan menu tombol khusus (Ctrl+Shift+Esc, Win+R, Alt+F4, Print Screen, dll). |
 | 📋 **Clipboard** | Sinkron teks dua arah, otomatis. |
 | 📁 **Transfer file** | Jelajah folder host, unduh, kirim, atau **drag & drop file ke layar remote**. |
@@ -166,7 +166,8 @@ Hasil tes 1080p: 21–30 fps saat seluruh layar berubah terus, decode 1–5 ms, 
 
 - Windows: layar UAC / Ctrl+Alt+Del (secure desktop) tidak bisa di-capture/dikontrol.
 - Linux: hanya sesi Xorg (belum Wayland).
-- Pencarian otomatis memakai broadcast; kalau beda subnet/VLAN, konek pakai alamat IP.
+- Pencarian otomatis memakai broadcast di subnet sendiri. PC di subnet/VLAN lain ditemukan lewat
+  subnet PC yang sudah tersimpan atau yang diisi di tombol **Jaringan...** (maksimal /16).
 - Belum ada audio, chat, dan clipboard gambar (hanya teks).
 - Kursor host tidak digambar; yang terlihat kursor lokal (posisinya sama).
 

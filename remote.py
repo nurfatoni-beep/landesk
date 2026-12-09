@@ -22,33 +22,104 @@ DISCOVERY_PORT = 8766
 DEFAULT_PORT = 8765
 
 
-def _broadcast_addrs():
-    addrs = {"255.255.255.255", "127.0.0.1"}  # 127.0.0.1: LanDesk di komputer ini sendiri
+# Jaringan lain (subnet berbeda, mis. lewat router) yang ikut dicari dengan probe unicast.
+# Diisi dashboard dari IP PC tersimpan + daftar "Jaringan lain" di config.
+EXTRA_NETWORKS = []
+MAX_SCAN_HOSTS = 4096
+
+
+def parse_networks(text):
+    """'192.168.100.0/24, 10.1.2.*, 192.168.5.7' -> ['192.168.100.0/24', '10.1.2.0/24', '192.168.5.7/32'].
+    Raise ValueError untuk entri yang tidak valid."""
+    if isinstance(text, (list, tuple)):
+        items = text
+    else:
+        items = str(text or "").replace(";", ",").replace("\n", ",").replace(" ", ",").split(",")
+    out = []
+    for raw in items:
+        s = str(raw).strip()
+        if not s:
+            continue
+        if s.endswith(".*"):
+            s = s[:-2] + ".0/24"
+        elif "/" not in s and s.count(".") == 2:
+            s += ".0/24"
+        try:
+            net = ipaddress.ip_network(s, strict=False)
+        except ValueError:
+            raise ValueError(f"'{raw.strip()}' bukan alamat jaringan IPv4 yang valid")
+        if net.version != 4 or net.num_addresses > 65536:
+            raise ValueError(f"'{raw.strip()}' terlalu besar (maksimal /16)")
+        if str(net) not in out:
+            out.append(str(net))
+    return out
+
+
+def set_extra_networks(nets):
+    global EXTRA_NETWORKS
+    EXTRA_NETWORKS = list(nets or [])
+
+
+def _local_networks():
+    nets = []
     try:
         import server
 
         for ip in server.local_ips():
             try:
-                net = ipaddress.ip_network(f"{ip}/24", strict=False)  # asumsi /24 (umum di LAN)
-                addrs.add(str(net.broadcast_address))
+                nets.append(ipaddress.ip_network(f"{ip}/24", strict=False))  # asumsi /24 (umum di LAN)
             except ValueError:
                 pass
     except Exception:
         pass
+    return nets
+
+
+def _broadcast_addrs():
+    addrs = {"255.255.255.255", "127.0.0.1"}  # 127.0.0.1: LanDesk di komputer ini sendiri
+    for net in _local_networks():
+        addrs.add(str(net.broadcast_address))
     return addrs
 
 
-def discover(timeout=1.5, port=DISCOVERY_PORT):
-    """Broadcast ke LAN, kembalikan list dict {id,name,os,version,port,ip}."""
+def _unicast_targets(extra=None):
+    """Semua alamat host di jaringan tambahan yang bukan subnet lokal (subnet lokal cukup broadcast)."""
+    local = _local_networks()
+    out, seen = [], set()
+    for s in (EXTRA_NETWORKS if extra is None else extra):
+        try:
+            net = ipaddress.ip_network(s, strict=False)
+        except ValueError:
+            continue
+        if any(net.subnet_of(l) for l in local if l.version == net.version):
+            continue
+        hosts = [net.network_address] if net.num_addresses == 1 else net.hosts()
+        for h in hosts:
+            a = str(h)
+            if a not in seen:
+                seen.add(a)
+                out.append(a)
+                if len(out) >= MAX_SCAN_HOSTS:
+                    return out
+    return out
+
+
+def discover(timeout=1.5, port=DISCOVERY_PORT, extra=None):
+    """Cari LanDesk lain: broadcast ke subnet lokal + probe unicast ke jaringan tambahan.
+    Kembalikan list dict {id,name,os,version,port,ip}."""
     found = {}
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        if sys.platform == "win32" and hasattr(socket, "SIO_UDP_CONNRESET"):
+            # tanpa ini, ICMP "port unreachable" dari host tanpa LanDesk membuat recvfrom gagal (WSAECONNRESET)
+            s.ioctl(socket.SIO_UDP_CONNRESET, False)
         s.bind(("", 0))
         s.settimeout(0.2)
         msg = json.dumps({"t": "discover"}).encode()
+        targets = sorted(_broadcast_addrs()) + _unicast_targets(extra)
         for attempt in range(2):
-            for addr in _broadcast_addrs():
+            for addr in targets:
                 try:
                     s.sendto(msg, (addr, port))
                 except OSError:
@@ -58,6 +129,8 @@ def discover(timeout=1.5, port=DISCOVERY_PORT):
                 try:
                     data, (ip, _) = s.recvfrom(4096)
                 except socket.timeout:
+                    continue
+                except ConnectionResetError:
                     continue
                 except OSError:
                     break
@@ -240,6 +313,11 @@ def open_viewer(host, port, token, title=""):
     return Path(browser).stem
 
 
+NOT_FOUND_MSG = ("ID tidak ditemukan. Pastikan LanDesk di komputer tujuan aktif. Kalau komputer itu ada di "
+                 "jaringan/subnet lain (mis. 192.168.100.x), sambungkan sekali pakai alamat IP-nya, atau "
+                 "tambahkan jaringannya lewat tombol \"Jaringan...\" di Dashboard.")
+
+
 def connect(target_text, password, discovered=None):
     """Resolve ID/IP -> token -> buka viewer. Return dict info host. Raise RemoteError."""
     kind = parse_target(target_text)
@@ -248,8 +326,7 @@ def connect(target_text, password, discovered=None):
         if not match:
             match = next((d for d in discover() if d.get("id") == kind[1]), None)
         if not match:
-            raise RemoteError("ID tidak ditemukan di jaringan ini. Pastikan LanDesk di komputer tujuan "
-                              "aktif dan berada di LAN yang sama, atau coba pakai alamat IP.", "notfound")
+            raise RemoteError(NOT_FOUND_MSG, "notfound")
         host, port = match["ip"], int(match.get("port", DEFAULT_PORT))
     else:
         _, host, port = kind
@@ -261,7 +338,13 @@ def connect(target_text, password, discovered=None):
 def connect_host(host, port, password):
     """Login ke host yang alamatnya sudah diketahui lalu buka viewer."""
     res = request_token(host, port, password)
-    info = dict(res.get("info") or {}, ip=host, port=port)
+    info = dict(res.get("info") or {})
+    if not info.get("id"):  # host versi lama tidak menyertakan info di jawaban token
+        try:
+            info = dict(get_info(host, port, timeout=2), **info)
+        except RemoteError:
+            pass
+    info.update(ip=host, port=port)
     info["browser"] = open_viewer(host, port, res["token"], info.get("name", host))
     return info
 

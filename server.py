@@ -33,7 +33,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-__version__ = "1.3.0"
+__version__ = "1.3.1"
 
 
 def _run_overlay() -> bool:

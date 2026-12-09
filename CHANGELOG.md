@@ -6,6 +6,20 @@ Semua perubahan penting LanDesk dicatat di sini. Format mengikuti
 
 ## [Belum dirilis]
 
+## [1.3.1] - 2026-12-09
+
+### Diperbaiki
+- Kartu PC langsung "Offline" setelah password diisi, kalau PC itu ada di subnet lain (mis. operator
+  di 192.168.200.x, PC di 192.168.100.x). Penyebabnya: pencarian hanya memakai broadcast ke subnet
+  sendiri, dan PC yang ditambahkan lewat ID tersimpan tanpa alamat IP.
+- Menambahkan PC lewat ID yang tidak ditemukan sekarang memberi pesan jelas, bukan menyimpan kartu
+  kosong.
+- Terhubung ke host versi lama lewat ID/IP tidak lagi membuat kartu ganda tanpa ID.
+
+### Ditambahkan
+- Pencarian lintas subnet: subnet PC yang sudah tersimpan otomatis ikut dicari, dan subnet lain
+  bisa ditambahkan lewat tombol **Jaringan...** di Dashboard.
+
 ## [1.3.0] - 2026-11-23
 
 ### Ditambahkan
@@ -27,5 +41,6 @@ Versi sebelum repo ini dipublikasikan (dipasang manual, belum ada update otomati
 - Capture DXGI di Windows, tile JPEG yang hanya mengirim bagian layar yang berubah, flow control ACK.
 - Installer Windows berbasis script yang lolos Smart App Control, dan paket `.deb`.
 
-[Belum dirilis]: https://github.com/nurfatoni-beep/landesk/compare/v1.3.0...HEAD
+[Belum dirilis]: https://github.com/nurfatoni-beep/landesk/compare/v1.3.1...HEAD
+[1.3.1]: https://github.com/nurfatoni-beep/landesk/releases/tag/v1.3.1
 [1.3.0]: https://github.com/nurfatoni-beep/landesk/releases/tag/v1.3.0
